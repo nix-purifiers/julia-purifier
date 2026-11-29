@@ -25,6 +25,19 @@ let
   # registry, StringEncodings with its Libiconv_jll artifact, Example from
   # its git repository, and a test-only dependency from [extras].
   app = build { src = ./fixtures/app; };
+  appNative = build {
+    src = ./fixtures/app;
+    nativeBridge = {
+      package = "HelloPurifier";
+      source = ./native-bridge/bridge.c;
+      header = ./native-bridge/bridge.h;
+      exports = [
+        "native_init"
+        "native_answer"
+        "native_shutdown"
+      ];
+    };
+  };
   appChecked = build {
     src = ./fixtures/app;
     doCheck = true;
@@ -384,4 +397,10 @@ in
 
   # The command builds (writeShellApplication runs shellcheck on it).
   cli = withOverlay.julia-purifier.julia-purifier;
+}
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+  app-native-bridge = import ./native-bridge {
+    inherit pkgs;
+    app = appNative;
+  };
 }

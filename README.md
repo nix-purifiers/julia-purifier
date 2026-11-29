@@ -173,6 +173,37 @@ evaluation with it.
 `nix shell 'github:nix-purifiers/julia-purifier'` gives a shell with the
 `julia-purifier` command.
 
+### Use an installed Julia package from C, Python, or Java
+
+For a native Linux build, supply a C bridge and select a package from the
+locked project.
+
+```nix
+nativeBridge = {
+  package = "MyPackage";
+  source = ./embed/bridge.c;
+  header = ./embed/bridge.h;
+  exports = [ "native_init" "native_answer" "native_shutdown" ];
+};
+```
+
+`packages.native-library` builds the caller-authored ABI against the selected
+Julia SDK. The `projections.native`, `projections.python-ffi`, and
+`projections.java-ffi` catalogs identify the shared library, include
+directory, and host launcher. Start the host executable through
+`packages.native-library.runner/bin/julia-native-run` to select the original
+project and its locked offline depot.
+
+The bridge owns the signatures, GC roots, exception translation, and value
+ownership. The checked bridge loads the original Julia runtime globally,
+initializes it once, calls it on the initializing native thread, and shuts it
+down once on that thread. It retains the libraries for the process lifetime.
+The check exercises C, Python ctypes and CFFI, and JDK FFM against the installed
+package and its native Libiconv artifact. This Julia fixture uses Julia's
+signal handlers and starts HotSpot with `-Xrs` and its own `libjsig.so`
+preloaded for signal chaining. The host and bridge must agree on signal
+handling before Julia starts.
+
 ### One-off builds without a project Nix file
 
 For an ad hoc build, the builder can also be evaluated directly from the

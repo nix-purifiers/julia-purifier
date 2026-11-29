@@ -44,6 +44,7 @@
 {
   lib,
   stdenvNoCC,
+  stdenv,
   runCommand,
   makeWrapper,
   writeText,
@@ -85,6 +86,8 @@
   # precompiled caches differs from a rebuild of it; without them, every
   # output is reproducible, and Julia compiles on first use instead.
   precompile ? true,
+  # A caller-authored C bridge for one named project package.
+  nativeBridge ? null,
 }:
 let
   system = stdenvNoCC.hostPlatform.system;
@@ -417,9 +420,58 @@ let
           '') apps
         )}
       '';
-in
-{
   packages = lib.mapAttrs packageFor l.packages;
+  nativePackage =
+    packages.${nativeBridge.package}
+      or (throw "julia-purifier: nativeBridge.package is not a project package.");
+  nativeLibrary = import ./native-bridge.nix { inherit lib stdenv; } {
+    package = nativePackage;
+    specification = nativeBridge;
+  };
+  runNative = runCommand "julia-purifier-native-runner" { } ''
+    mkdir -p "$out/bin"
+    cat > "$out/bin/julia-native-run" <<'EOF'
+    #!${stdenv.shell}
+    export JULIA_PROJECT=${lib.escapeShellArg nativePackage.project}
+    export JULIA_DEPOT_PATH=${lib.escapeShellArg lockedDepots}
+    export JULIA_LOAD_PATH="@:@stdlib"
+    export JULIA_PKG_OFFLINE=true JULIA_PKG_SERVER="" JULIA_PKG_PRECOMPILE_AUTO=0
+    exec "$@"
+    EOF
+    chmod +x "$out/bin/julia-native-run"
+  '';
+  lockedDepots = "${compiled}:${depot}:";
+  nativeProjections = purifier.nativeProjections {
+    producer = nativeLibrary;
+    libraries.application = "lib/libapplication.so";
+    includeDirectories = [ "include" ];
+    inherit system runCommand python3;
+    targetMetadata.application = {
+      abi = "c";
+      inherit (nativeBridge) exports package;
+      originalSDK = toString julia';
+      project = nativePackage.project;
+      runner = "${runNative}/bin/julia-native-run";
+    };
+  };
+in
+assert
+  nativeBridge == null
+  || (stdenv.hostPlatform.isLinux && stdenv.buildPlatform == stdenv.hostPlatform)
+  || throw "julia-purifier: nativeBridge requires a native Linux build.";
+assert
+  nativeBridge == null
+  || !(packages ? native-library)
+  || throw "julia-purifier: nativeBridge conflicts with a project package named native-library.";
+{
+  packages =
+    packages
+    // lib.optionalAttrs (nativeBridge != null) {
+      native-library = nativeLibrary // {
+        runner = runNative;
+        projections = nativeProjections;
+      };
+    };
   inherit
     tests
     release
@@ -431,3 +483,4 @@ in
   fetches = lock.entries;
   julia = julia';
 }
+// lib.optionalAttrs (nativeBridge != null) { projections = nativeProjections; }
