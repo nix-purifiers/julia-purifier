@@ -73,12 +73,17 @@ let
   conformanceCheck =
     name: text: reason:
     let
+      # A checked-in copy is readable during strict evaluation without
+      # materializing a generated store path. Keep the canonical edit below
+      # as a byte-for-byte assertion so the refusal case cannot drift.
+      lockFile = ./fixtures/negative + "/${name}.lock";
       lock = readLock' {
         src = ./fixtures/app;
-        lockFile = builtins.toFile "${name}.lock.json" text;
+        inherit lockFile;
       };
       problems = lock.problems;
     in
+    assert builtins.readFile lockFile == text;
     evalCheck name (
       builtins.length problems == 1
       && lib.hasInfix reason (builtins.head problems)
@@ -116,15 +121,7 @@ let
   # The app fixture with its lockfile and its Manifest.toml kept outside the
   # source, which holds only the other files of the project.
   appExternal = build {
-    src = lib.fileset.toSource {
-      root = ./fixtures/app;
-      fileset = lib.fileset.difference ./fixtures/app (
-        lib.fileset.unions [
-          ./fixtures/app/julia-purifier.lock.json
-          ./fixtures/app/Manifest.toml
-        ]
-      );
-    };
+    src = ./fixtures/app-external;
     lockFile = ./fixtures/app/julia-purifier.lock.json;
     manifest = ./fixtures/app/Manifest.toml;
   };
@@ -319,6 +316,9 @@ in
       }
       ''
         export HOME="$TMPDIR"
+        diff -r --exclude=julia-purifier.lock.json --exclude=Manifest.toml ${./fixtures/app} ${./fixtures/app-external}
+        test ! -e ${./fixtures/app-external}/julia-purifier.lock.json
+        test ! -e ${./fixtures/app-external}/Manifest.toml
         hello-purifier external | grep -qx '{"greeting":"Hello, external","utf16le":16}'
         touch $out
       '';
